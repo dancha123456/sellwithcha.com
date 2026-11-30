@@ -32,6 +32,10 @@ function keyOk(url: URL): boolean {
 
 type Hook = { hook_id: number; url: string; type: string; status: string };
 
+// Last hook.verify failure, shown by ?action=register when the hook stays inactive
+// (only visible if the same server instance handles both requests).
+let lastVerifyError = "";
+
 export const POST: APIRoute = async ({ request }) => {
   const url = new URL(request.url);
   if (!keyOk(url)) return json(401, { error: "Invalid key." });
@@ -47,16 +51,36 @@ export const POST: APIRoute = async ({ request }) => {
     const hookUrl = `${site}${url.pathname}?key=${encodeURIComponent(url.searchParams.get("key")!)}`;
     let step = "list hooks";
     try {
-      const hooks = await podioApi<Hook[]>(env, "GET", `/hook/app/${env.appId}/`);
-      const same = hooks.find((h) => h.url === hookUrl && h.type === "item.create");
-      if (same) return json(200, { ok: true, hook_id: same.hook_id, status: same.status, existed: true });
-      step = "create hook";
-      const made = await podioApi<{ hook_id: number }>(env, "POST", `/hook/app/${env.appId}/`, {
-        url: hookUrl,
-        type: "item.create",
+      const findHook = async () =>
+        (await podioApi<Hook[]>(env, "GET", `/hook/app/${env.appId}/`)).find(
+          (h) => h.url === hookUrl && h.type === "item.create",
+        );
+      let hook = await findHook();
+      const existed = !!hook;
+      if (!hook) {
+        step = "create hook";
+        const made = await podioApi<{ hook_id: number }>(env, "POST", `/hook/app/${env.appId}/`, {
+          url: hookUrl,
+          type: "item.create",
+        });
+        hook = { hook_id: made.hook_id, url: hookUrl, type: "item.create", status: "inactive" };
+      }
+      if (hook.status !== "active") {
+        // Podio only sends hook.verify when asked; the hook.verify branch below
+        // then validates the code, which makes the hook active.
+        step = "request verification";
+        await podioApi(env, "POST", `/hook/${hook.hook_id}/verify/request`);
+        await new Promise((r) => setTimeout(r, 4000));
+        step = "re-check status";
+        hook = (await findHook()) ?? hook;
+      }
+      return json(200, {
+        ok: true,
+        hook_id: hook.hook_id,
+        status: hook.status,
+        existed,
+        ...(hook.status !== "active" && lastVerifyError ? { verify_error: lastVerifyError } : {}),
       });
-      // Podio now POSTs hook.verify to this URL; the branch below validates it.
-      return json(200, { ok: true, hook_id: made.hook_id, existed: false });
     } catch (err) {
       // Podio error text only (no tokens), so the cause is visible to whoever ran this.
       const masked = hookUrl.replace(/key=[^&]+/, "key=***");
@@ -87,8 +111,10 @@ export const POST: APIRoute = async ({ request }) => {
     const code = String(form?.get("code") ?? "");
     try {
       await podioApi(env, "POST", `/hook/${hookId}/verify/validate`, { code });
+      lastVerifyError = "";
       return json(200, { ok: true });
     } catch (err) {
+      lastVerifyError = String(err).slice(0, 400);
       console.error("Podio hook verify failed:", err);
       return json(500, { error: "Verify failed." });
     }
