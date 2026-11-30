@@ -8,20 +8,26 @@ const PODIO_API = "https://api.podio.com";
 // Text field in Seller Leads that holds the Google Ads click ID (gclid).
 export const GCLID_FIELD = "google-click-id";
 
-let cached: { token: string; exp: number } | null = null;
+// One access token per Podio app (each app has its own app token).
+const cache = new Map<string, { token: string; exp: number }>();
 
-type PodioEnv = { clientId: string; clientSecret: string; appId: string; appToken: string };
+export type PodioEnv = { clientId: string; clientSecret: string; appId: string; appToken: string };
 
+// Seller Leads app (the default app for website and Google leads).
 export function podioEnv(): PodioEnv | null {
+  return podioAppEnv(import.meta.env.PODIO_APP_ID, import.meta.env.PODIO_APP_TOKEN);
+}
+
+// Any other Podio app, using the same API key (client id/secret).
+export function podioAppEnv(appId: string | undefined, appToken: string | undefined): PodioEnv | null {
   const clientId = import.meta.env.PODIO_CLIENT_ID;
   const clientSecret = import.meta.env.PODIO_CLIENT_SECRET;
-  const appId = import.meta.env.PODIO_APP_ID;
-  const appToken = import.meta.env.PODIO_APP_TOKEN;
   if (!clientId || !clientSecret || !appId || !appToken) return null;
   return { clientId, clientSecret, appId, appToken };
 }
 
 async function getToken(env: PodioEnv): Promise<string> {
+  const cached = cache.get(env.appId);
   if (cached && cached.exp > Date.now() + 60_000) return cached.token;
   const res = await fetch(PODIO_OAUTH, {
     method: "POST",
@@ -36,20 +42,30 @@ async function getToken(env: PodioEnv): Promise<string> {
   });
   if (!res.ok) throw new Error(`Podio auth failed (${res.status})`);
   const data = (await res.json()) as { access_token: string; expires_in?: number };
-  cached = { token: data.access_token, exp: Date.now() + (data.expires_in ?? 3600) * 1000 };
-  return cached.token;
+  const entry = { token: data.access_token, exp: Date.now() + (data.expires_in ?? 3600) * 1000 };
+  cache.set(env.appId, entry);
+  return entry.token;
 }
 
 // Authenticated call to the Podio API (JSON in, JSON out).
-export async function podioApi<T>(env: PodioEnv, method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+export async function podioApi<T>(
+  env: PodioEnv,
+  method: "GET" | "POST" | "PUT",
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const token = await getToken(env);
   const res = await fetch(`${PODIO_API}${path}`, {
     method,
     headers: { Authorization: `OAuth2 ${token}`, "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`Podio ${method} ${path} failed (${res.status})`);
-  return (await res.json()) as T;
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 300);
+    throw new Error(`Podio ${method} ${path} failed (${res.status}): ${detail}`);
+  }
+  const text = await res.text();
+  return (text ? JSON.parse(text) : {}) as T;
 }
 
 // ---- Duplicate check -------------------------------------------------------
@@ -99,6 +115,8 @@ export type NewLead = {
   phoneDigits: string; // 10-digit US number, or "" if none/invalid
   notes: string;
   gclid?: string;
+  // Extra Seller Lead fields by external ID (e.g. smrtphone line, category).
+  extraFields?: Record<string, unknown>;
 };
 
 export type CreateResult = { ok: true; itemId?: number } | { ok: false; status: number; error: string };
@@ -148,10 +166,11 @@ export async function createSellerLead(env: PodioEnv, lead: NewLead): Promise<Cr
 
 async function createOnce(env: PodioEnv, lead: NewLead): Promise<CreateResult> {
   const fields: Record<string, unknown> = {
+    ...lead.extraFields,
     name: lead.name,
-    "property-address-map": lead.address,
     "communication-notes": lead.notes,
   };
+  if (lead.address) fields["property-address-map"] = lead.address;
   if (lead.phoneDigits) fields.phone = [{ type: "mobile", value: lead.phoneDigits }];
   if (lead.gclid) fields[GCLID_FIELD] = lead.gclid;
 
