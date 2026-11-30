@@ -101,6 +101,16 @@ async function findLine(digits: string): Promise<{ id: number; name: string } | 
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+// smrtPhone lines whose new callers get a lead. Default: the PPC number only.
+// NEW_CALLER_LINES can list more, comma separated (e.g. "6234006767,6266813287").
+const DEFAULT_LEAD_LINES = "6234006767";
+function leadLines(): string[] {
+  return (import.meta.env.NEW_CALLER_LINES || DEFAULT_LEAD_LINES)
+    .split(",")
+    .map((s: string) => tenDigits(s))
+    .filter(Boolean);
+}
+
 export type CallResult =
   | { action: "skipped"; reason: string }
   | { action: "linked"; leadId: number }
@@ -120,12 +130,19 @@ export async function handleNewCommunication(itemId: number, waitMs = 6000): Pro
 
   const type = firstText(field(item, "Type"));
   if (norm(type) !== "incomingcall") return { action: "skipped", reason: `type ${type || "(none)"}` };
+
+  // Only the lines Dan wants (default: the PPC number). Calls to the other
+  // smrtPhone lines (state numbers etc.) are left alone.
+  const lineDigits = tenDigits(firstText(field(item, "smrtPhone Number")));
+  if (!leadLines().includes(lineDigits)) {
+    return { action: "skipped", reason: `line ${lineDigits || "(none)"} not enabled` };
+  }
+
   if (hasValue(field(item, "Seller Lead"))) return { action: "skipped", reason: "already linked" };
   if (hasValue(field(item, "Contact"))) return { action: "skipped", reason: "saved contact" };
 
   const caller = tenDigits(firstText(field(item, "Contact Number")));
   if (!caller) return { action: "skipped", reason: "no caller number" };
-  const lineDigits = tenDigits(firstText(field(item, "smrtPhone Number")));
 
   // Empty fields are left out of an item, so read the field ID from the app.
   const commsApp = await podioApi<App>(comms, "GET", `/app/${comms.appId}`);

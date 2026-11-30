@@ -148,7 +148,7 @@ export const POST: APIRoute = async ({ request, params }) => {
       waitUntil(
         handleNewCommunication(itemId)
           .then((r) => {
-            if (r.action !== "skipped") console.log("New caller hook:", itemId, JSON.stringify(r));
+            console.log("New caller hook:", itemId, JSON.stringify(r));
           })
           .catch((err) => console.error("New caller hook failed for item", itemId, err)),
       );
