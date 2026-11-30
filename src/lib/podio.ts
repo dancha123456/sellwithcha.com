@@ -50,7 +50,7 @@ async function getToken(env: PodioEnv): Promise<string> {
 // Authenticated call to the Podio API (JSON in, JSON out).
 export async function podioApi<T>(
   env: PodioEnv,
-  method: "GET" | "POST" | "PUT",
+  method: "GET" | "POST" | "PUT" | "DELETE",
   path: string,
   body?: unknown,
 ): Promise<T> {

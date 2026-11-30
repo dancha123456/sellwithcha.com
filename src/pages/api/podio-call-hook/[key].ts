@@ -1,18 +1,22 @@
 import type { APIRoute } from "astro";
 import { timingSafeEqual } from "node:crypto";
 import { waitUntil } from "@vercel/functions";
-import { podioApi } from "../../lib/podio";
-import { commsEnv, handleNewCommunication } from "../../lib/podioCalls";
+import { podioApi } from "../../../lib/podio";
+import { commsEnv, handleNewCommunication } from "../../../lib/podioCalls";
 
 // Podio webhook for the "Communications NEW" app (item.create). When smrtPhone
 // logs an incoming call from a new number, a Seller Lead is created for the caller.
-// The hook URL carries ?key=PODIO_HOOK_SECRET so only Podio (and we) can call it.
+// The secret (PODIO_HOOK_SECRET) is part of the path, /api/podio-call-hook/<secret>,
+// because Podio drops the query string when it calls a hook URL.
 //
-// Admin actions (same key):
-//   ?action=register      -> creates the Podio hook pointing here (once)
+// Admin actions (same path):
+//   ?action=register      -> creates the Podio hook pointing here, removes old ones,
+//                            asks Podio to verify it and reports the status
 //   ?action=run&item_id=N -> processes one Communications item now and returns the result
 
 export const prerender = false;
+
+const HOOK_BASE = "/api/podio-call-hook";
 
 function json(status: number, data: unknown): Response {
   return new Response(JSON.stringify(data), {
@@ -21,14 +25,15 @@ function json(status: number, data: unknown): Response {
   });
 }
 
-function keyOk(url: URL): boolean {
+function keyOk(given: string): boolean {
   const expected = import.meta.env.PODIO_HOOK_SECRET;
-  const given = url.searchParams.get("key") ?? "";
   if (!expected) return false;
   const a = Buffer.from(given);
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
 }
+
+const mask = (s: string) => s.replace(new RegExp(`${HOOK_BASE}/[^?&\\s"]+`, "g"), `${HOOK_BASE}/***`);
 
 type Hook = { hook_id: number; url: string; type: string; status: string };
 
@@ -36,14 +41,13 @@ type Hook = { hook_id: number; url: string; type: string; status: string };
 // (only visible if the same server instance handles both requests).
 let lastVerifyError = "";
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, params }) => {
   const url = new URL(request.url);
-  const ok = keyOk(url);
-  // No secrets logged: only whether a key was sent and matched.
+  const ok = keyOk(String(params.key ?? ""));
+  // No secrets logged: only whether the key matched.
   console.log(
     "podio-call-hook request",
     JSON.stringify({
-      hasKey: url.searchParams.has("key"),
       keyOk: ok,
       action: url.searchParams.get("action"),
       contentType: request.headers.get("content-type"),
@@ -60,14 +64,23 @@ export const POST: APIRoute = async ({ request }) => {
     // Public address, not the request's own origin: inside Vercel that can be an
     // internal host, which Podio rejects ("hook.url.private").
     const site = (import.meta.env.SITE_URL || "https://www.sellwithcha.com").replace(/\/+$/, "");
-    const hookUrl = `${site}${url.pathname}?key=${encodeURIComponent(url.searchParams.get("key")!)}`;
+    const hookUrl = `${site}${HOOK_BASE}/${encodeURIComponent(String(params.key))}`;
     let step = "list hooks";
     try {
-      const findHook = async () =>
-        (await podioApi<Hook[]>(env, "GET", `/hook/app/${env.appId}/`)).find(
-          (h) => h.url === hookUrl && h.type === "item.create",
-        );
-      let hook = await findHook();
+      const listHooks = () => podioApi<Hook[]>(env, "GET", `/hook/app/${env.appId}/`);
+      const all = await listHooks();
+
+      // Remove earlier versions of this hook (old URL format or old secret).
+      step = "remove old hooks";
+      const removed: number[] = [];
+      for (const h of all) {
+        if (h.url !== hookUrl && h.url.startsWith(`${site}${HOOK_BASE}`)) {
+          await podioApi(env, "DELETE", `/hook/${h.hook_id}`);
+          removed.push(h.hook_id);
+        }
+      }
+
+      let hook = all.find((h) => h.url === hookUrl && h.type === "item.create");
       const existed = !!hook;
       if (!hook) {
         step = "create hook";
@@ -84,23 +97,19 @@ export const POST: APIRoute = async ({ request }) => {
         await podioApi(env, "POST", `/hook/${hook.hook_id}/verify/request`);
         await new Promise((r) => setTimeout(r, 4000));
         step = "re-check status";
-        hook = (await findHook()) ?? hook;
+        hook = (await listHooks()).find((h) => h.hook_id === hook!.hook_id) ?? hook;
       }
       return json(200, {
         ok: true,
         hook_id: hook.hook_id,
         status: hook.status,
         existed,
+        removed,
         ...(hook.status !== "active" && lastVerifyError ? { verify_error: lastVerifyError } : {}),
       });
     } catch (err) {
       // Podio error text only (no tokens), so the cause is visible to whoever ran this.
-      const masked = hookUrl.replace(/key=[^&]+/, "key=***");
-      return json(500, {
-        error: `${step}: ${String(err).replace(/key=[^&\s"]+/g, "key=***")}`,
-        hook_url: masked,
-        request_origin: url.origin,
-      });
+      return json(500, { error: `${step}: ${mask(String(err))}` });
     }
   }
 
