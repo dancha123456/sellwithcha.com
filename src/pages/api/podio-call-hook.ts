@@ -42,15 +42,22 @@ export const POST: APIRoute = async ({ request }) => {
 
   if (action === "register") {
     const hookUrl = `${url.origin}${url.pathname}?key=${encodeURIComponent(url.searchParams.get("key")!)}`;
-    const hooks = await podioApi<Hook[]>(env, "GET", `/hook/app/${env.appId}/`);
-    const same = hooks.find((h) => h.url === hookUrl && h.type === "item.create");
-    if (same) return json(200, { ok: true, hook_id: same.hook_id, status: same.status, existed: true });
-    const made = await podioApi<{ hook_id: number }>(env, "POST", `/hook/app/${env.appId}/`, {
-      url: hookUrl,
-      type: "item.create",
-    });
-    // Podio now POSTs hook.verify to this URL; the branch below validates it.
-    return json(200, { ok: true, hook_id: made.hook_id, existed: false });
+    let step = "list hooks";
+    try {
+      const hooks = await podioApi<Hook[]>(env, "GET", `/hook/app/${env.appId}/`);
+      const same = hooks.find((h) => h.url === hookUrl && h.type === "item.create");
+      if (same) return json(200, { ok: true, hook_id: same.hook_id, status: same.status, existed: true });
+      step = "create hook";
+      const made = await podioApi<{ hook_id: number }>(env, "POST", `/hook/app/${env.appId}/`, {
+        url: hookUrl,
+        type: "item.create",
+      });
+      // Podio now POSTs hook.verify to this URL; the branch below validates it.
+      return json(200, { ok: true, hook_id: made.hook_id, existed: false });
+    } catch (err) {
+      // Podio error text only (no tokens), so the cause is visible to whoever ran this.
+      return json(500, { error: `${step}: ${String(err).replace(/key=[^&\s"]+/g, "key=***")}` });
+    }
   }
 
   if (action === "run") {
