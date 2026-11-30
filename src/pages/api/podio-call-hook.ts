@@ -38,7 +38,19 @@ let lastVerifyError = "";
 
 export const POST: APIRoute = async ({ request }) => {
   const url = new URL(request.url);
-  if (!keyOk(url)) return json(401, { error: "Invalid key." });
+  const ok = keyOk(url);
+  // No secrets logged: only whether a key was sent and matched.
+  console.log(
+    "podio-call-hook request",
+    JSON.stringify({
+      hasKey: url.searchParams.has("key"),
+      keyOk: ok,
+      action: url.searchParams.get("action"),
+      contentType: request.headers.get("content-type"),
+      userAgent: request.headers.get("user-agent"),
+    }),
+  );
+  if (!ok) return json(401, { error: "Invalid key." });
   const env = commsEnv();
   if (!env) return json(503, { error: "Podio Communications app not configured." });
 
@@ -105,6 +117,7 @@ export const POST: APIRoute = async ({ request }) => {
   // Podio sends hooks as a form post.
   const form = await request.formData().catch(() => null);
   const type = String(form?.get("type") ?? "");
+  console.log("podio-call-hook event", JSON.stringify({ type, parsed: !!form }));
 
   if (type === "hook.verify") {
     const hookId = Number(form?.get("hook_id"));
