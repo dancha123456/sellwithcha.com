@@ -73,7 +73,17 @@ export function tenDigits(raw: string): string {
   return d.length === 10 ? d : "";
 }
 
+// Caller number for matching: 10 digits for US numbers, otherwise the full
+// international digits (8-15, no "+"). "" if it is not a usable number.
+export function callerDigits(raw: string): string {
+  const us = tenDigits(raw);
+  if (us) return us;
+  const d = raw.replace(/\D/g, "").replace(/^00/, "");
+  return d.length >= 8 && d.length <= 15 ? d : "";
+}
+
 function pretty(d: string): string {
+  if (d.length !== 10) return `+${d}`;
   return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
 }
 
@@ -123,7 +133,7 @@ export async function handleNewCommunication(itemId: number, waitMs = 6000): Pro
   if (hasValue(field(item, "Seller Lead"))) return { action: "skipped", reason: "already linked" };
   if (hasValue(field(item, "Contact"))) return { action: "skipped", reason: "saved contact" };
 
-  const caller = tenDigits(firstText(field(item, "Contact Number")));
+  const caller = callerDigits(firstText(field(item, "Contact Number")));
   if (!caller) return { action: "skipped", reason: "no caller number" };
   const lineDigits = tenDigits(firstText(field(item, "smrtPhone Number")));
 
@@ -164,7 +174,13 @@ export async function handleNewCommunication(itemId: number, waitMs = 6000): Pro
     (status ? ` Call status: ${status}.` : "") +
     (recording ? ` Recording: ${recording}` : "");
 
-  const base = { name: `New caller -- ${pretty(caller)} -- ${lineText}`, address: "", phoneDigits: caller, notes };
+  const base = {
+    name: `New caller -- ${pretty(caller)} -- ${lineText}`,
+    address: "",
+    // US numbers are stored as 10 digits like other leads; others keep their "+".
+    phoneDigits: caller.length === 10 ? caller : `+${caller}`,
+    notes,
+  };
   let created = await createSellerLead(leads, { ...base, extraFields });
   if (!created.ok && Object.keys(extraFields).length > 0) {
     // Never lose the lead over an optional field: retry with the basics only.
