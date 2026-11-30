@@ -41,7 +41,10 @@ export const POST: APIRoute = async ({ request }) => {
   const action = url.searchParams.get("action");
 
   if (action === "register") {
-    const hookUrl = `${url.origin}${url.pathname}?key=${encodeURIComponent(url.searchParams.get("key")!)}`;
+    // Public address, not the request's own origin: inside Vercel that can be an
+    // internal host, which Podio rejects ("hook.url.private").
+    const site = (import.meta.env.SITE_URL || "https://www.sellwithcha.com").replace(/\/+$/, "");
+    const hookUrl = `${site}${url.pathname}?key=${encodeURIComponent(url.searchParams.get("key")!)}`;
     let step = "list hooks";
     try {
       const hooks = await podioApi<Hook[]>(env, "GET", `/hook/app/${env.appId}/`);
@@ -56,7 +59,12 @@ export const POST: APIRoute = async ({ request }) => {
       return json(200, { ok: true, hook_id: made.hook_id, existed: false });
     } catch (err) {
       // Podio error text only (no tokens), so the cause is visible to whoever ran this.
-      return json(500, { error: `${step}: ${String(err).replace(/key=[^&\s"]+/g, "key=***")}` });
+      const masked = hookUrl.replace(/key=[^&]+/, "key=***");
+      return json(500, {
+        error: `${step}: ${String(err).replace(/key=[^&\s"]+/g, "key=***")}`,
+        hook_url: masked,
+        request_origin: url.origin,
+      });
     }
   }
 
