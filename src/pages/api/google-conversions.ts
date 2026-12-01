@@ -93,6 +93,20 @@ export const GET: APIRoute = async ({ request }) => {
   const password = (import.meta.env.GOOGLE_CONVERSIONS_PASSWORD ?? "").trim();
   if (!password) return new Response("Not configured.", { status: 503 });
   if (!authorized(request, password)) {
+    // Diagnostics only, no secret values: which part of the login does not match.
+    const header = request.headers.get("authorization") ?? "";
+    const scheme = header.split(" ")[0] || "(none)";
+    const given = header.startsWith("Basic ") ? Buffer.from(header.slice(6), "base64").toString("utf8") : "";
+    const sep = given.indexOf(":");
+    console.warn(
+      "conversions auth failed",
+      JSON.stringify({
+        scheme,
+        userOk: sep >= 0 && given.slice(0, sep) === "google",
+        givenPasswordLength: sep >= 0 ? given.length - sep - 1 : -1,
+        expectedPasswordLength: password.length,
+      }),
+    );
     return new Response("Unauthorized.", {
       status: 401,
       headers: { "WWW-Authenticate": 'Basic realm="conversions"' },
