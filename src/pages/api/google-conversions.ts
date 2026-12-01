@@ -89,7 +89,8 @@ function csvCell(s: string): string {
 }
 
 export const GET: APIRoute = async ({ request }) => {
-  const password = import.meta.env.GOOGLE_CONVERSIONS_PASSWORD;
+  // Trimmed: a value pasted into Vercel can carry a trailing newline.
+  const password = (import.meta.env.GOOGLE_CONVERSIONS_PASSWORD ?? "").trim();
   if (!password) return new Response("Not configured.", { status: 503 });
   if (!authorized(request, password)) {
     return new Response("Unauthorized.", {
