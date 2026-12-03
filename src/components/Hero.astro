@@ -245,8 +245,25 @@ import Benefits from "./Benefits.astro";
 					body: JSON.stringify({ address, phone, consent, timestamp, gclid }),
 					keepalive: true,
 				});
-				const data = (await res.json().catch(() => ({}))) as { duplicate?: boolean };
+				const data = (await res.json().catch(() => ({}))) as {
+					duplicate?: boolean;
+					itemId?: number;
+					token?: string;
+				};
 				duplicate = data.duplicate === true;
+				// Lets the thank-you page add condition and email to this lead.
+				try {
+					if (data.itemId && data.token) {
+						sessionStorage.setItem(
+							"swc_lead",
+							JSON.stringify({ itemId: data.itemId, token: data.token }),
+						);
+					} else {
+						sessionStorage.removeItem("swc_lead");
+					}
+				} catch {
+					// storage blocked: the thank-you page hides the extra questions
+				}
 			} catch (err) {
 				console.error("Podio lead failed:", err);
 			}

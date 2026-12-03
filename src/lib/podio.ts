@@ -2,6 +2,8 @@
 // (App ID + App Token) plus an API key (client id/secret). All four values are
 // env vars set in Vercel.
 
+import { createHmac } from "node:crypto";
+
 const PODIO_OAUTH = "https://podio.com/oauth/token";
 const PODIO_API = "https://api.podio.com";
 
@@ -190,4 +192,26 @@ async function createOnce(env: PodioEnv, lead: NewLead): Promise<CreateResult> {
   } catch (err) {
     return { ok: false, status: 502, error: String(err) };
   }
+}
+
+// ---- Thank-you page details --------------------------------------------------
+
+// Proves the browser asking to add details is the one that sent the lead, so
+// nobody can write to other items by guessing item IDs.
+export function leadToken(env: PodioEnv, itemId: number): string {
+  return createHmac("sha256", env.clientSecret).update(`lead:${itemId}`).digest("hex");
+}
+
+type AppFields = { fields: { external_id: string; type: string; status: string; config: { label: string } }[] };
+type ItemValues = { fields: { external_id: string; values?: unknown[] }[] };
+
+// Puts the email in the lead's "Email" field, only when that field is empty, so
+// an address already saved by the team is never overwritten.
+export async function setEmailIfEmpty(env: PodioEnv, itemId: number, email: string): Promise<void> {
+  const app = await podioApi<AppFields>(env, "GET", `/app/${env.appId}`);
+  const field = app.fields.find((f) => f.type === "email" && f.status === "active" && f.config.label === "Email");
+  if (!field) return;
+  const item = await podioApi<ItemValues>(env, "GET", `/item/${itemId}`);
+  if (item.fields.some((f) => f.external_id === field.external_id && f.values?.length)) return;
+  await podioApi(env, "PUT", `/item/${itemId}/value/${field.external_id}`, [{ type: "home", value: email }]);
 }

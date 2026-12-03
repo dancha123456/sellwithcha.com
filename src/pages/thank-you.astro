@@ -3,6 +3,11 @@ import { PHONE } from "../config/site";
 import Layout from "../layouts/Layout.astro";
 
 // 623-400-6767 style, as in the client's wording.
+const CONDITIONS = [
+    ["Fixer-Upper", "Needs major repairs: leaking roof, dead HVAC, structural/plumbing issues, or full gut"],
+    ["Fair Condition", "Livable & working: older roof/HVAC still work, just dated kitchen, baths, or flooring"],
+    ["Fully Renovated", "Model-home / HGTV level: new cabinets, counters, baths & roof/HVAC (last 5 yrs)"],
+];
 const PHONE_DASHED = PHONE.display.replace(/[()]/g, "").replace(" ", "-");
 ---
 
@@ -11,19 +16,59 @@ const PHONE_DASHED = PHONE.display.replace(/[()]/g, "").replace(" ", "-");
         class="flex-grow w-full max-w-container-max mx-auto px-margin-mobile md:px-gutter pb-section-v flex flex-col justify-center items-center text-center mt-0 md:mt-0"
     >
         <h1
-            class="font-display-md text-display-md md:font-display-lg md:text-display-lg text-primary mb-6"
+            class="font-display-md text-display-md md:font-display-lg md:text-display-lg text-primary mb-4"
         >
-            Thank you for leaving your information!
+            Thank you!
         </h1>
         <p class="font-body-lg text-body-lg text-on-surface mb-4 max-w-2xl">
-            During business hours, we’ll call you within 1 minute (after hours
-            may be delayed). Look out for a call or text from <a
+            We’ll call you shortly to go over your options.<span
+                id="details-intro"
+                hidden
+            >
+                Tap your home’s condition below and enter your email so we can
+                send your numbers there too:</span
+            >
+        </p>
+
+        <form id="details-form" class="w-full max-w-xl mb-6 text-left" hidden>
+            <fieldset class="flex flex-col gap-2 mb-3">
+                <legend class="sr-only">Home condition</legend>
+                {
+                    CONDITIONS.map(([name, text]) => (
+                        <label class="flex items-start gap-3 bg-white border border-outline-variant rounded-DEFAULT p-3 cursor-pointer has-[:checked]:border-primary has-[:checked]:bg-surface-container-highest">
+                            <input type="radio" name="condition" value={name} class="mt-1" />
+                            <span class="text-sm text-on-surface">
+                                <strong class="block text-base">{name}</strong>
+                                {text}
+                            </span>
+                        </label>
+                    ))
+                }
+            </fieldset>
+            <div class="flex gap-2">
+                <input
+                    type="email"
+                    name="email"
+                    autocomplete="email"
+                    placeholder="Email Address"
+                    aria-label="Email Address"
+                    class="flex-1 min-w-0 p-3 border border-outline-variant rounded-DEFAULT bg-white text-on-surface"
+                />
+                <button
+                    type="submit"
+                    class="bg-secondary text-on-primary font-bold px-6 rounded-DEFAULT"
+                    >Save</button
+                >
+            </div>
+            <p id="details-status" role="status" class="text-sm mt-2 text-on-surface"></p>
+        </form>
+
+        <p class="text-sm text-on-surface-variant mb-4 max-w-2xl">
+            Look out for a call or text from <a
                 href={PHONE.tel}
                 class="text-secondary font-bold hover:underline whitespace-nowrap"
                 >{PHONE_DASHED}</a
-            >—save the number since modern iOS/Android spam filters can block
-            unknown callers. We look forward to discussing your property and
-            seeing if we can assist!
+            >. Save the number, since spam filters can block unknown callers.
         </p>
 
         <a
@@ -42,3 +87,43 @@ const PHONE_DASHED = PHONE.display.replace(/[()]/g, "").replace(" ", "-");
         >
     </div>
 </Layout>
+
+<script>
+    const form = document.getElementById("details-form") as HTMLFormElement | null;
+    let lead: { itemId: number; token: string } | null = null;
+    try {
+        lead = JSON.parse(sessionStorage.getItem("swc_lead") || "null");
+    } catch {
+        // storage blocked: keep the questions hidden
+    }
+    if (form && lead) {
+        form.hidden = false;
+        document.getElementById("details-intro")!.hidden = false;
+        const status = document.getElementById("details-status")!;
+        const button = form.querySelector("button")!;
+        form.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const data = new FormData(form);
+            const condition = String(data.get("condition") || "");
+            const email = String(data.get("email") || "").trim();
+            if (!condition && !email) {
+                status.textContent = "Please choose a condition or enter your email.";
+                return;
+            }
+            button.disabled = true;
+            status.textContent = "Saving...";
+            try {
+                const res = await fetch("/api/lead-details", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ ...lead, condition, email }),
+                });
+                if (!res.ok) throw new Error(String(res.status));
+                status.textContent = "Saved. Thank you!";
+            } catch {
+                status.textContent = "Could not save. Please try again.";
+                button.disabled = false;
+            }
+        });
+    }
+</script>
